@@ -50,13 +50,10 @@ function loadClientModule(primitives = primitivesStub) {
 function injectedOpenSession(sessions) {
 	const registered = [];
 	const ctx = {
-		effect(callback) {
-			callback();
-			return () => {};
+		effect(fn) {
+			fn();
 		},
 		locale: { register() {} },
-		workspaces: {},
-		sessions,
 		slots: {
 			inject(_name, factory) {
 				factory();
@@ -65,12 +62,25 @@ function injectedOpenSession(sessions) {
 				registered.push(registration);
 			},
 		},
+		workspaces: {},
+		sessions,
 	};
 	loadClientModule().apply(ctx);
-	const sidebar = registered.find((registration) => registration.id === "cron-jobs");
-	assert.notEqual(sidebar, undefined, "the section must register on sidebar.footer.action");
-	return sidebar.inject().openSession;
+	const main = registered.find((registration) => registration.name === "main" && registration.key === "dsh-cron");
+	assert.notEqual(main, undefined, "the panel must register on main as dsh-cron");
+	return main.inject().openSession;
 }
+
+test("cron client: the global panel calls every hook before its early returns", () => {
+	const source = readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
+	const panel = source.slice(source.indexOf("function CronPanel("));
+	const firstReturn = panel.indexOf('if (snapshot?.error !== undefined)');
+	assert.notEqual(firstReturn, -1, "the token snapshot must short-circuit the panel");
+	const lateHooks = [...panel.matchAll(/react\.use[A-Z]\w*\(/g)]
+		.map((match) => match.index)
+		.filter((index) => index > firstReturn);
+	assert.deepEqual(lateHooks, [], "hooks after the early return make React drop the slot entry on a token/network snapshot");
+});
 
 test("cron client: an open the client already lists never refreshes the host list", async () => {
 	const calls = [];
@@ -199,43 +209,9 @@ test("cron client: dsh 0.1.5 legacy icon names are the fallback, and loading sur
 	assert.doesNotThrow(() => loadClientModule(iconPrimitives([]).primitives));
 });
 
-test("web controls require password entry, keep token in memory, and clear rejected tokens", async () => {
+test("web overlay trusts dsh's own login: no password dialog, no Bearer header", () => {
 	const source = readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
-	const start = source.indexOf('\t\tlet operatorToken = "";');
-	const end = source.indexOf('\t\t//#endregion', start);
-	let prompts = 0;
-	const answers = ["first-token", "replacement-token", ""];
-	const requests = [];
-	const document = {
-		createElement(tag) {
-			const element = { children: [], append(...children) { this.children.push(...children); }, focus() {}, remove() {}, addEventListener(_name, fn) { this.onClose = fn; } };
-			if (tag === "dialog") element.showModal = () => {
-				prompts++;
-				const input = element.children[0].children[0].children[0];
-				assert.equal(input.type, "password");
-				assert.equal(input.autocomplete, "off");
-				input.value = answers.shift();
-				element.returnValue = input.value ? "confirm" : "";
-				element.onClose();
-			};
-			return element;
-		},
-		body: { append() {} },
-	};
-	const statuses = [200, 403, 403];
-	const fetch = async (_url, options) => {
-		requests.push(options);
-		const status = statuses.shift();
-		return { ok: status === 200, status, json: async () => ({}) };
-	};
-	const postAction = new Function("document", "fetch", "location", source.slice(start, end) + "\nreturn postAction;")(document, fetch, { origin: "http://localhost" });
-	assert.equal((await postAction("/create", {})).ok, true);
-	assert.equal((await postAction("/create", {})).ok, false);
-	assert.equal(prompts, 1, "successful token reused only in memory");
-	await postAction("/create", {});
-	assert.equal(prompts, 2, "403 requires a new token");
-	await postAction("/create", {});
-	assert.equal(requests.length, 3, "cancellation sends no request");
-	assert.equal(requests[0].headers.authorization, "Bearer first-token");
-	assert.equal(requests[2].headers.authorization, "Bearer replacement-token");
+	assert.doesNotMatch(source, /type: "password"/, "the panel must not prompt for a second credential");
+	assert.doesNotMatch(source, /authorization:\s*`/i, "cron requests must not carry a plugin-owned token");
+	assert.doesNotMatch(source, /panel\.token\./, "the token-required card is gone");
 });

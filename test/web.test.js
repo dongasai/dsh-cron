@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createStateHandler, cronWebOptions, cronWebState, OPTIONS_PATH, STATE_PATH } from "../lib/web.js";
+import { createOptionsHandler, createStateHandler, cronWebOptions, cronWebState, OPTIONS_PATH, STATE_PATH } from "../lib/web.js";
 
 /** Minimal response double capturing status, headers, and body. */
 function stubResponse() {
@@ -33,6 +33,11 @@ function stubService(jobs, runs, specs = {}) {
 	};
 }
 
+/** A read request double — dsh's web login is the only admission gate. */
+function readRequest(method) {
+	return { method, headers: {} };
+}
+
 test("state route path is namespaced under the plugin", () => {
 	assert.equal(STATE_PATH, "/dsh-cron/api/state");
 });
@@ -48,10 +53,10 @@ test("cronWebState carries jobs, runs, manual specs, and a clock", () => {
 	assert.ok(!Number.isNaN(Date.parse(state.now)));
 });
 
-test("GET answers 200 JSON with no-store", () => {
+test("GET answers 200 JSON with no-store when the operator token is presented", () => {
 	const handler = createStateHandler(() => stubService([], []), silentLogger);
 	const res = stubResponse();
-	handler({ method: "GET" }, res);
+	handler(readRequest("GET"), res);
 	assert.equal(res.record.status, 200);
 	assert.equal(res.record.headers["content-type"], "application/json");
 	assert.equal(res.record.headers["cache-control"], "no-store");
@@ -63,7 +68,7 @@ test("GET answers 200 JSON with no-store", () => {
 test("HEAD answers headers only", () => {
 	const handler = createStateHandler(() => stubService([], []), silentLogger);
 	const res = stubResponse();
-	handler({ method: "HEAD" }, res);
+	handler(readRequest("HEAD"), res);
 	assert.equal(res.record.status, 200);
 	assert.equal(res.record.body, undefined);
 	assert.ok(res.record.ended);
@@ -77,6 +82,44 @@ test("non-read methods are refused with 405", () => {
 		assert.equal(res.record.status, 405);
 		assert.equal(res.record.headers.allow, "GET, HEAD");
 	}
+});
+
+test("read routes need no plugin token: dsh's web login is the admission gate", async () => {
+	let listViewCalled = false;
+	const stateHandler = createStateHandler(() => ({
+		domain: {},
+		listView() { listViewCalled = true; return []; },
+		runsView: () => [],
+		manualSpecs: () => ({}),
+	}), silentLogger);
+	const optionsHandler = createOptionsHandler(
+		{ get: () => undefined },
+		() => ({ domain: {} }),
+		silentLogger,
+	);
+	for (const headers of [{}, { authorization: "Bearer arbitrary-value" }]) {
+		const res = stubResponse();
+		stateHandler({ method: "GET", headers }, res);
+		assert.equal(res.record.status, 200);
+		const res2 = stubResponse();
+		await optionsHandler({ method: "GET", headers }, res2);
+		assert.equal(res2.record.status, 200);
+	}
+	assert.equal(listViewCalled, true, "an admitted request assembles the host view");
+});
+
+test("read routes expose no secret", async () => {
+	const request = readRequest("GET");
+	const stateHandler = createStateHandler(() => stubService([{ name: "a" }], []), silentLogger);
+	const res = stubResponse();
+	stateHandler(request, res);
+	assert.equal(res.record.status, 200);
+	assert.doesNotMatch(JSON.stringify(res.record.body), /Bearer|webControlToken|operator token/i);
+	const optionsHandler = createOptionsHandler({ get: () => undefined }, () => stubService([], [], {}), silentLogger);
+	const res2 = stubResponse();
+	await optionsHandler(request, res2);
+	assert.equal(res2.record.status, 200);
+	assert.deepEqual(JSON.parse(res2.record.body), { presets: [], access: [], models: [], defaults: {} });
 });
 
 test("missing scheduler answers 503 scheduler_unavailable", () => {
@@ -99,7 +142,7 @@ test("a view that throws answers 500 without leaking the error", () => {
 	};
 	const handler = createStateHandler(() => broken, silentLogger);
 	const res = stubResponse();
-	handler({ method: "GET" }, res);
+	handler(readRequest("GET"), res);
 	assert.equal(res.record.status, 500);
 	assert.deepEqual(JSON.parse(res.record.body), { error: "internal_error" });
 });

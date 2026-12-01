@@ -85,7 +85,7 @@ profile 的 `package.json`：
 Cron 是**宿主管理能力**，不会自动继承创建会话的沙箱。会话中的写操作仅允许有效 sandbox 为 `danger-full-access` 且 approval 为 `never` 的调用者；按实际权限校验，不按预设名称放行。Auto、自定义未解析状态、权限服务缺失均拒绝。读取工具保留；受限会话只能提供待管理员审核的任务规格。本版不提供受限会话内的隔离调度。
 
 - **存量 manual 作业需重新审核**：缺少匹配授权记录的作业保留历史，但停止派发并显示“待审核”（`requiresApproval: true`）。完整检查 task、access、cwd 和 delivery 后，在界面编辑并保存，才会授权该规格。启用或立即运行不会绕过审核。授权记录绑定规格摘要，并记录会话创建者；派发及通知前重新校验。这是持续授权，不依赖原会话是否存活；暂停/删除可撤销后续调度，已运行的任务需另行停止。
-- **网页写接口需要管理员令牌**：插件配置 `webControlToken` 必须是至少 32 字符的随机秘密，可用 `openssl rand -hex 32` 生成，保存在受保护的宿主配置中，不得放在 agent 可读的工作区。未配置或过短时禁止网页写入。界面使用密码框输入令牌，只保存在当前页面内存中，403 后清除；不要将令牌提供给受限 agent。远程访问使用 HTTPS。API 使用 `Authorization: Bearer <webControlToken>`；读取接口及任务规格不包含令牌。
+- **网页管理面只认 dsh 自身的登录**：登录 dsh 后，面板直接读写定时作业，不再要求第二套插件令牌，也不弹密码框、不发 `Authorization` 头。旧配置键 `webControlToken` 仅为兼容旧 profile 保留，已被忽略，编辑配置时可删除。会话内由 agent 发起的作业变更仍按下面的 dsh 权限规则执行。远程访问请使用 HTTPS。
 - **config/plugin 作业仍属可信宿主声明**。command 与 delivery 仍在宿主执行，但只继承明确的基础环境变量白名单：`PATH`、`HOME`、`USER`、`LOGNAME`、`LANG`、`LC_ALL`、`LC_CTYPE`、`TZ`、`TMPDIR`、`TMP`、`TEMP`、`SystemRoot`、`WINDIR`。需要额外变量时，由管理员在插件配置中填写变量名，例如 `commandEnv: [MY_SERVICE_TOKEN]`；这会向所有宿主 command/delivery 作业授权该变量，模型提供的任务规格无法扩大名单。环境变量过滤不等于进程隔离。
 - agent 指定的 access 无法应用时直接失败，不再静默回退到宿主默认权限。
 
