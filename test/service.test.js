@@ -137,6 +137,30 @@ test("listView: schedule text, effective enabled, next occurrence", async () => 
 	assert.equal(echo.schedule, "every 3600s");
 });
 
+test("listView: each view carries the task and policy so a surface can show its config", async () => {
+	// Config and plugin jobs have no manual-spec row, so the view itself is the
+	// only place a "what does this run" panel can read the task from.
+	await makeService([]);
+	const service = await makeService([CRON_JOB, CMD_JOB]);
+	const [daily, echo] = service.listView();
+	assert.equal(daily.task.kind, "agent");
+	assert.equal(daily.task.prompt, "do it");
+	assert.deepEqual(daily.policy, { overlap: "skip", misfire: "skip" });
+	assert.equal(echo.task.kind, "command");
+	assert.deepEqual(echo.task.argv, ["echo", "hi"]);
+	assert.equal(echo.task.timeoutSeconds, 30);
+});
+
+test("listView: an orphan row carries its task too", async () => {
+	const service = await makeService([]);
+	await service.attachPluginJob(PLUGIN_SPEC, "dsh-cron-source-kb");
+	// The provider is gone: the row survives only as durable history.
+	for (const name of [...service.domain.table("plugin").keys()]) service.jobs = service.jobs.filter((job) => job.name !== name);
+	const orphan = service.listView().find((job) => job.name === "kb-refresh");
+	assert.equal(orphan.orphan, true);
+	assert.equal(orphan.task.kind, "command");
+});
+
 test("setEnabled: durable override, changed flag, skip-floor raised on enable", async () => {
 	const service = await makeService([CRON_JOB]);
 	const oldFloor = service.floor.get("daily");

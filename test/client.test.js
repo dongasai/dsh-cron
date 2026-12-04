@@ -209,6 +209,27 @@ test("cron client: dsh 0.1.5 legacy icon names are the fallback, and loading sur
 	assert.doesNotThrow(() => loadClientModule(iconPrimitives([]).primitives));
 });
 
+test("cron client: the main-panel run button is a visible row action, not a menu item", () => {
+	const source = readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
+	// The panel row renders a run button directly in its action cell.
+	assert.match(source, /className: [^,\n]*"dshCron_runBtn"/, "the row must carry its own run button");
+	assert.match(source, /"\.dshCron_runBtn\{[^}]*min-width:88px/, "the run button must be a real target size, not an icon");
+	// Its click must not also toggle the row: the row is now a click-to-expand
+	// surface, so a propagating click would expand and fire at once.
+	assert.match(source, /e\.stopPropagation\(\); if \(canRun\) act\(RUN_NOW_PATH/, "the run button must stop the row's expand click");
+});
+
+test("cron client: a job row is a click-to-expand surface with its config detail", () => {
+	const source = readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
+	assert.match(source, /className: "dshCron_jobMain", role: "button"/, "the row body must be the click target");
+	assert.match(source, /onClick: \(\) => onToggle\(job\.name\)/, "clicking the row expands it");
+	assert.match(source, /h\(JobDetail, \{ job, t \}\)/, "the expanded block must render the job config");
+	// The detail reads the task off the view, so it works for config and plugin
+	// jobs too — not just manual ones with a spec row.
+	assert.match(source, /const task = job\.task \?\? \{\};/, "JobDetail must read task from the job view");
+	assert.ok(!/JobDetail[^;]*specs\(/.test(source), "JobDetail must not depend on the manual-spec map");
+});
+
 test("web overlay trusts dsh's own login: no password dialog, no Bearer header", () => {
 	const source = readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
 	assert.doesNotMatch(source, /type: "password"/, "the panel must not prompt for a second credential");

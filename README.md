@@ -201,13 +201,18 @@ The `runs` table keeps the most recent `historyLimit` entries keyed by `<job>#<s
 
 When the profile includes `@deepseek-ai/dsh-web-app`, the plugin also ships a
 sidebar overlay: a clock badge at the sidebar foot opens a panel listing
-every job (kind, schedule, next occurrence, latest outcome); a job row
-drills into its recent run history; clicking a command run (or an agent
-run whose session was pruned) opens a run-detail page over the center
-column — status, scheduled/start/finish instants, duration, exit code,
-argv, and the stored summary tail. Rows carry hover actions — run an idle job
-now (the `cron_run_now` semantics), or stop the run in flight (the record
-settles as `killed`; later occurrences are untouched). The panel's `+`
+every job (kind, schedule, next occurrence, latest outcome). The whole row is
+a click target: expanding it first shows that job's **config** (schedule, task
+kind, prompt/argv, working directory, per-run timeout, and — for agent tasks —
+preset/access/model/effort, plus the overlap/misfire policy), then its run
+history below. Clicking a command run (or an agent run whose session was
+pruned) opens a run-detail page over the center column — status,
+scheduled/start/finish instants, duration, exit code, argv, and the stored
+summary tail. An idle job carries a permanent, full-size **Run now** button on
+its row (the `cron_run_now` semantics) instead of burying it in the `⋯` menu;
+an in-flight job's button reads "Running…" and is disabled, while `⋯` still
+offers **Stop**, which settles the record as `killed` and leaves later
+occurrences untouched. The panel's `+`
 opens a create form (name; trigger presets — hourly/daily/weekdays/weekly,
 compiled to plain cron shapes and mapped back onto the presets on edit, with
 cron expression/interval/one-shot in a custom tier and the time zone taken
