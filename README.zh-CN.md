@@ -191,6 +191,8 @@ handler 收到 `{ job, target, seq, signal }`，返回摘要字符串或 `{ ok?,
 - agent 运行的会话就是普通持久会话（与 `dsh-headless` 同形），运行结束后仍然可以打开回放。运行结束的瞬间若正开着该会话，视图会退回工作区，点该运行行即可重新打开落盘记录（id 不在列表里时客户端会先重拉一次宿主会话列表）。更早版本落盘的运行会话头部仍带 `origin: "subagent"`，依旧打不开。
 - 运行会话是普通会话，宿主不再拒收发给它的消息：运行进行中打开该会话并输入，会给无人值守的运行插入一条用户消息（可能出现在该轮 summary 里），运行结束时该会话视图同样会退回工作区。
 - 运行会话不再从工作区侧边栏隐藏（侧边栏只隐藏 `origin: "subagent"` 会话），每次运行（进行中或已结束）都会列出；高频作业会累积大量条目，已结束的运行也可从侧边栏续聊，此时不带 `[CRON RUN]` framing。
+- 运行会话会登记进 `cwd` 对应的已注册工作区（`workspaceRegistry.resolveByPath` → `attachSession`），因此侧栏把它归在工作区下，而不是「未分组」。`agents.create` 只写会话头部，工作区的历史 bootstrap 又只在 registry 尚未 `initialized` 时跑一次，所以这一步必须显式做；dsh-schedule 的 `joinWorkspace` 同理。目录没有注册成工作区、宿主没有该服务、或 attach 被拒，都只记一条 warn，不影响作业运行。boot 时还会把运行台账里仍被引用的历史 run 会话补登一次，早先漏登的会话因此也能归位（attach 幂等）。
+- `cron_*` 工具的生命周期挂在插件 fiber 上，而不是只挂在会话上。热重载（HMR 换掉 link 的包并重跑 `apply`）会先撤销旧一代工具再装上绑到新服务实例的一套；挂载时还会接管**已经存在**的会话（这些会话不会再发 `agent/created`）。不做这一步，旧闭包里的服务指针在旧一代 dispose 后就永远停在 `null`，工具会一直回 `scheduler_unavailable`，而调度器其实照常运行。装配工具失败只记 warn：`agent/created` 与会话创建同步派发，这里抛出会直接弄坏建会话。
 
 ## Web overlay
 

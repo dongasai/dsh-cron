@@ -68,6 +68,46 @@ const sleepJob = (name) => ({
 	task: { kind: "command", argv: ["sleep", "0.4"], timeoutSeconds: 30 },
 });
 
+/**
+ * Boot repair for run Sessions that were never registered in a Workspace:
+ * before the join landed, `agents.create` wrote the header only, so a run
+ * whose cwd is a registered Workspace still showed up under "Ungrouped".
+ * `adoptWorkspaces` replays the ledger's session ids through the same join.
+ */
+test("adoptWorkspaces: attaches every recorded agent run to its cwd Workspace", async () => {
+	const job = { ...CRON_JOB, name: "qbit-daily", task: { ...CRON_JOB.task, cwd: "/data/qbit" } };
+	const service = await makeService([job]);
+	const attached = [];
+	const workspaces = new Map([["/data/qbit", { attachSession: async (id) => void attached.push(id) }]]);
+	service.ctx = { ...ctx, get: (name) => (name === "workspaceRegistry"
+		? { resolveByPath: async (path) => workspaces.get(path) }
+		: undefined) };
+	await service.domain.table("runs").put("qbit-daily#0000000001", {
+		job: "qbit-daily", seq: 1, target: "2026-12-02T06:33:55.379Z",
+		startedAt: "2026-12-02T06:33:55.380Z", status: "ok", summary: "",
+		sessionId: "cron-qbit-daily-aaaa",
+	});
+	await service.adoptWorkspaces();
+	assert.deepEqual(attached, ["cron-qbit-daily-aaaa"]);
+});
+
+test("adoptWorkspaces: one attach per session, and command runs are skipped", async () => {
+	const agent = { ...CRON_JOB, name: "agentjob", task: { ...CRON_JOB.task, cwd: "/data/qbit" } };
+	const command = { ...CMD_JOB, name: "cmdjob", task: { ...CMD_JOB.task, cwd: "/data/qbit" } };
+	const service = await makeService([agent, command]);
+	const attached = [];
+	service.ctx = { ...ctx, get: () => ({
+		resolveByPath: async (path) => (path === "/data/qbit" ? { attachSession: async (id) => void attached.push(id) } : undefined),
+	}) };
+	const runs = service.domain.table("runs");
+	// Two records naming the SAME session id (history rewritten across a run).
+	await runs.put("agentjob#0000000001", { job: "agentjob", seq: 1, target: "t1", startedAt: "s1", status: "ok", summary: "", sessionId: "cron-agentjob-aaaa" });
+	await runs.put("agentjob#0000000002", { job: "agentjob", seq: 2, target: "t2", startedAt: "s2", status: "ok", summary: "", sessionId: "cron-agentjob-aaaa" });
+	await runs.put("cmdjob#0000000001", { job: "cmdjob", seq: 1, target: "t3", startedAt: "s3", status: "ok", summary: "", sessionId: "cron-cmdjob-bbbb" });
+	await service.adoptWorkspaces();
+	assert.deepEqual(attached, ["cron-agentjob-aaaa"], "a session is attached once and a command run has no session");
+});
+
 test("run gate: unbounded by default, a positive cap serializes unrelated jobs", async () => {
 	async function elapsedForTwoRuns(maxConcurrentRuns) {
 		const service = await makeService([sleepJob("a"), sleepJob("b")], { maxConcurrentRuns });
